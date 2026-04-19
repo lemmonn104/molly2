@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+    <title>与黎深的对话</title>
+    
+    <!-- PWA 相关 Meta 标签与 Manifest 声明 -->
+    <meta name="theme-color" content="#7e717a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="星轨信号">
+    <link rel="apple-touch-icon" href="assets/icons/app-icon.png">
+    <link rel="manifest" href="manifest.json">
+
+    <!-- 使用 Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- 引入 LocalForage 替代 LocalStorage 突破储存限制 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
+    <style>
+        :root {
+            --primary-gradient: linear-gradient(135deg, #7e717a 0%, #5a5b66 100%);
+            --inactive-color: #e0dee0;
+            --text-main: #333;
+            --text-light: #8e8e93;
+            --safe-top: env(safe-area-inset-top);
+            --safe-bottom: env(safe-area-inset-bottom);
+            --danger-color: #c94354;
+            --bg-glass: rgba(255, 255, 255, 0.4);
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            /* 强制固定视口，解决 iOS PWA 底部安全区黑边问题 */
+            position: fixed; 
+            top: 0;
+            left: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            background-color: #99989d;
+        }
+
+        /* 外部容器 */
+        .app-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            overflow: hidden;
+        }
+
+        /* ----- 视图切换核心体系 ----- */
+        .view-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.35s cubic-bezier(0.25, 0.8, 0.25, 1);
+            z-index: 1;
+            /* 背景图完美覆盖整个屏幕（包括安全区） */
+            background: url('assets/images/bg.png') no-repeat center center;
+            background-size: cover;
+        }
+
+        #view-chat { z-index: 10; }
+        .overlay-view { transform: translateX(100%); }
+        
+        #view-settings { z-index: 20; }
+        #view-set-nickname, #view-notifications, #view-card-manager, #view-placeholder, #view-destiny { z-index: 30; }
+
+        .overlay-view.show { transform: translateX(0); }
+
+        /* ----- 通用顶部 Header ----- */
+        header {
+            padding-top: calc(var(--safe-top) + 10px);
+            padding-bottom: 15px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            flex-shrink: 0;
+        }
+
+        header .title {
+            font-size: 18px;
+            font-weight: 500;
+            color: #333;
+            letter-spacing: 1px;
+        }
+
+        header .icon-btn {
+            position: absolute;
+            bottom: 12px;
+            color: #666;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 5px;
+            z-index: 10;
+            transition: all 0.2s ease; 
+        }
+
+        header .icon-btn:hover { opacity: 0.8; }
+        header .icon-btn:active { transform: scale(0.9); opacity: 0.6; }
+        header .left-btn { left: 15px; }
+        header .right-btn { right: 15px; }
+
+        .header-done-btn {
+            padding: 5px 14px;
+            border-radius: 15px;
+            font-size: 14px;
+            font-weight: 500;
+            background: var(--inactive-color);
+            color: white;
+            transition: all 0.2s;
+            pointer-events: none;
+        }
+        
+        .header-done-btn.active {
+            background: var(--primary-gradient);
+            pointer-events: auto;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        /* ----- 聊天区域样式 ----- */
+        #chat-flow {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            scroll-behavior: smooth;
+        }
+
+        .message-row { display: flex; align-items: flex-start; max-width: 85%; position: relative; animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        .avatar {
+            width: 45px; height: 45px; border-radius: 50%; background-color: #ddd; background-size: cover;
+            background-position: center; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0,0,0,0.1); cursor: pointer; transition: transform 0.1s;
+        }
+        .avatar:active { transform: scale(0.95); }
+        .bubble-container { margin-top: 5px; }
+        .bubble { padding: 12px 16px; border-radius: 20px; font-size: 15px; line-height: 1.5; position: relative; box-shadow: 0 2px 10px rgba(0,0,0,0.05); cursor: pointer; word-break: break-word; white-space: pre-wrap; }
+        .time-label { font-size: 10px; color: #999; margin-top: 4px; display: block; }
+
+        .message-row.partner { align-self: flex-start; }
+        .partner .avatar { margin-right: 10px; }
+        .partner .bubble { background: var(--primary-gradient); color: white; border-top-left-radius: 4px; }
+        .partner .time-label { margin-left: 5px; }
+
+        .message-row.user { align-self: flex-end; flex-direction: row-reverse; }
+        .user .avatar { margin-left: 10px; }
+        .user .bubble { background: rgba(255, 255, 255, 0.9); color: #555; border-top-right-radius: 4px; }
+        .user .time-label { text-align: right; margin-right: 5px; }
+
+        .quote-box { font-size: 12px; color: rgba(0, 0, 0, 0.3); background: rgba(0, 0, 0, 0.05); padding: 6px 12px; border-radius: 12px; margin-bottom: 8px; display: inline-block; pointer-events: none; }
+        .partner .quote-box { color: rgba(255, 255, 255, 0.6); background: rgba(255, 255, 255, 0.15); }
+
+        /* ----- 正在输入动画 ----- */
+        .typing-bubble { display: flex; align-items: center; gap: 4px; padding: 15px 18px !important; min-height: 46px; }
+        .dot { width: 6px; height: 6px; background-color: rgba(255,255,255,0.8); border-radius: 50%; animation: bounce 1.4s infinite ease-in-out both; }
+        .dot:nth-child(1) { animation-delay: -0.32s; }
+        .dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
+
+        /* ----- 底部输入框 ----- */
+        .input-area { padding: 10px 15px calc(var(--safe-bottom) + 15px); display: flex; align-items: center; gap: 12px; flex-shrink: 0; background: transparent; }
+        .action-btn { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background-color: var(--inactive-color); color: white; border: none; transition: all 0.2s ease; flex-shrink: 0; cursor: pointer; }
+        .action-btn:hover { filter: brightness(0.95); }
+        .action-btn:active { transform: scale(0.9); }
+        .send-btn.active { background: var(--primary-gradient); }
+
+        .input-wrapper { flex: 1; position: relative; background: var(--inactive-color); border-radius: 25px; padding: 2px 5px; display: flex; align-items: center; }
+        #message-input { width: 100%; border: none; background: transparent; padding: 10px 15px; font-size: 16px; outline: none; color: #333; }
+        .reply-preview { position: absolute; bottom: 100%; left: 15px; right: 15px; background: rgba(255,255,255,0.9); backdrop-filter: blur(5px); padding: 8px 15px; border-top-left-radius: 15px; border-top-right-radius: 15px; font-size: 12px; color: #888; display: none; border-bottom: 1px solid rgba(0,0,0,0.05); animation: slideUp 0.2s ease-out; }
+        @keyframes slideUp { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+        /* ----- 设置页面通用样式 ----- */
+        .settings-list { flex: 1; overflow-y: auto; padding: 10px 0 calc(var(--safe-bottom) + 20px); }
+        .setting-item { display: flex; justify-content: space-between; align-items: center; padding: 18px 25px; position: relative; cursor: pointer; transition: background-color 0.2s; }
+        .setting-item.interactive:active { background-color: rgba(0,0,0,0.05); }
+        .setting-item::after { content: ''; position: absolute; bottom: 0; left: 25px; right: 25px; height: 1px; background-color: rgba(0,0,0,0.04); }
+        .setting-item.no-border::after { display: none; }
+        .group-gap { margin-top: 25px; }
+
+        .setting-label { font-size: 16px; color: #444; font-weight: 500; white-space: nowrap; }
+        .setting-sub-label { font-size: 14px; color: #696868; font-weight: 500; white-space: nowrap; }
+        .setting-value { display: flex; align-items: center; gap: 12px; color: #888; font-size: 15px; }
+        .setting-avatar-preview { width: 44px; height: 44px; border-radius: 8px; background-color: #ddd; background-size: cover; background-position: center; box-shadow: 0 2px 6px rgba(0,0,0,0.05); }
+        .text-danger { color: var(--danger-color) !important; }
+
+        /* Switch 开关 */
+        .switch { position: relative; display: inline-block; width: 50px; height: 30px; flex-shrink: 0; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .switch-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: var(--inactive-color); transition: .4s; border-radius: 30px; }
+        .switch-slider:before { position: absolute; content: ""; height: 26px; width: 26px; left: 2px; bottom: 2px; background-color: white; transition: .3s cubic-bezier(0.25, 0.8, 0.25, 1); border-radius: 50%; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        input:checked + .switch-slider { background: var(--primary-gradient); }
+        input:checked + .switch-slider:before { transform: translateX(20px); }
+
+        /* Range 滑块 */
+        .range-container { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 15px; margin-left: 20px; white-space: nowrap; }
+        input[type=range] { -webkit-appearance: none; width: 100%; max-width: 200px; height: 4px; border-radius: 2px; background: #ffffff; background-image: var(--primary-gradient); background-size: 0% 100%; background-repeat: no-repeat; outline: none; cursor: pointer; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 18px; width: 18px; border-radius: 50%; background: #7e717a; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.15); transition: transform 0.1s; }
+        input[type=range]::-webkit-slider-thumb:active { transform: scale(1.15); }
+        .range-val-text { width: 55px; text-align: right; font-size: 14px; color: #888; flex-shrink: 0; }
+
+        .collapse-container { overflow: hidden; transition: all 0.35s cubic-bezier(0.25, 0.8, 0.25, 1); max-height: 0; opacity: 0; }
+        .collapse-container.expanded { max-height: 100px; opacity: 1; }
+
+        .nickname-container { padding: 30px 25px; }
+        .nickname-input-box { background: rgba(255,255,255,0.7); border-radius: 12px; padding: 15px; box-shadow: 0 2px 15px rgba(0,0,0,0.03); border: 1px solid rgba(0,0,0,0.03); backdrop-filter: blur(5px); }
+        .nickname-input-box input { width: 100%; border: none; background: transparent; font-size: 16px; outline: none; color: #333; }
+
+        .placeholder-content { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #888; gap: 15px; }
+
+        /* ================= 字卡管理专属样式 ================= */
+        .card-tabs-header { display: flex; padding: 5px 25px 15px 25px; gap: 12px; }
+        .card-tab-btn { flex: 1; padding: 12px 0; border-radius: 25px; text-align: center; font-size: 16px; font-weight: 500; color: #888; background: var(--bg-glass); transition: all 0.3s ease; cursor: pointer; }
+        .card-tab-btn.active { color: white; background: var(--primary-gradient); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+
+        .card-main-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .card-tab-panel { display: none; flex-direction: column; height: 100%; overflow: hidden; }
+        .card-tab-panel.active { display: flex; }
+
+        .card-toolbar { display: flex; justify-content: space-between; padding: 10px 20px; background: rgba(255,255,255,0.6); backdrop-filter: blur(10px); z-index: 2;}
+        .toolbar-group { display: flex; gap: 12px; }
+        .toolbar-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #666; border: 1px solid rgba(0,0,0,0.08); background: white; cursor: pointer; transition: all 0.2s; }
+        .toolbar-icon:active { transform: scale(0.9); }
+        .toolbar-icon.active { background: #7e717a; color: white; border-color: transparent; }
+
+        .search-bar-container { overflow: hidden; transition: all 0.3s ease; max-height: 0; opacity: 0; background: rgba(255,255,255,0.5); backdrop-filter: blur(5px); }
+        .search-bar-container.show { max-height: 60px; opacity: 1; border-bottom: 1px solid rgba(0,0,0,0.05); }
+        .search-input-wrapper { margin: 10px 20px; background: rgba(255,255,255,0.8); border-radius: 20px; padding: 6px 15px; display: flex; align-items: center; gap: 8px; box-shadow: inset 0 1px 3px rgba(0,0,0,0.05);}
+        .search-input-wrapper input { flex: 1; border: none; background: transparent; outline: none; font-size: 14px; color: #444; }
+
+        .group-filter-bar { display: flex; overflow-x: auto; padding: 12px 20px; gap: 10px; background: rgba(255,255,255,0.4); scroll-scrollbar-width: none; }
+        .group-filter-bar::-webkit-scrollbar { display: none; }
+        .group-pill { padding: 6px 14px; border-radius: 20px; font-size: 13px; color: #666; background: white; border: 1px solid rgba(0,0,0,0.05); white-space: nowrap; cursor: pointer; transition: all 0.2s; }
+        .group-pill.active { background: #7e717a; color: white; border-color: transparent; }
+        .group-pill.hidden { opacity: 0.4; border-style: dashed; }
+
+        .card-list-scroll { flex: 1; overflow-y: auto; padding: 15px 20px; padding-bottom: 80px; }
+        .text-card-item { background: rgba(255,255,255,0.85); border-radius: 12px; padding: 15px; margin-bottom: 15px; box-shadow: 0 2px 10px rgba(0,0,0,0.02); display: flex; flex-direction: column; gap: 10px; position: relative; transition: all 0.2s; border: 2px solid transparent;}
+        .text-card-item.hidden-card { opacity: 0.5; }
+        .text-card-item.batch-selected { border-color: #7e717a; background: rgba(255,255,255,0.95); box-shadow: 0 4px 15px rgba(126, 113, 122, 0.15);}
+        .text-card-content { font-size: 15px; color: #444; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+        
+        .text-card-actions { display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed rgba(0,0,0,0.08); padding-top: 10px; }
+        .card-group-tag { font-size: 12px; color: #999; display: flex; align-items: center; gap: 4px; background: rgba(0,0,0,0.04); padding: 3px 8px; border-radius: 10px;}
+        .card-action-icons { display: flex; gap: 15px; color: #888; }
+        .card-icon-btn { cursor: pointer; display: flex; transition: color 0.2s; }
+        .card-icon-btn:hover { color: #5a5b66; }
+        
+        .batch-checkbox { display: none; position: absolute; top: 15px; right: 15px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #ccc; align-items: center; justify-content: center; background: white; color: white; transition: all 0.2s;}
+        .batch-mode .batch-checkbox { display: flex; }
+        .text-card-item.batch-selected .batch-checkbox { background: #7e717a; border-color: #7e717a; }
+        .batch-mode .card-action-icons { display: none; } 
+
+        .card-bottom-bar { position: absolute; bottom: 0; left: 0; right: 0; padding: 10px 20px calc(var(--safe-bottom) + 15px); background: rgba(255,255,255,0.9); backdrop-filter: blur(10px); display: flex; gap: 10px; align-items: center; border-top: 1px solid rgba(0,0,0,0.05); transition: transform 0.3s ease; }
+        
+        .card-add-input-box { flex: 1; display: flex; background: #f0f0f0; border-radius: 20px; padding: 5px; align-items: center;}
+        .card-add-input-box select { background: transparent; border: none; font-size: 13px; color: #666; outline: none; padding-left: 10px; max-width: 80px; }
+        .card-add-input-box input { flex: 1; border: none; background: transparent; padding: 8px 10px; font-size: 14px; outline: none; }
+        .card-add-btn { background: #7e717a; color: white; border: none; border-radius: 20px; padding: 8px 16px; font-size: 14px; cursor: pointer; transition: all 0.2s; }
+        
+        .batch-actions { flex: 1; display: none; justify-content: space-between; }
+        .batch-mode-on .card-add-input-box, .batch-mode-on .card-add-btn { display: none; }
+        .batch-mode-on .batch-actions { display: flex; }
+        .batch-action-btn { flex: 1; margin: 0 5px; padding: 10px; border-radius: 20px; border: none; font-size: 14px; font-weight: 500; cursor: pointer; background: #f0f0f0; color: #444; transition: all 0.2s; }
+        .batch-action-btn.primary { background: #7e717a; color: white; }
+        .batch-action-btn.danger { background: rgba(201, 67, 84, 0.1); color: #c94354; }
+        .batch-action-btn:active { transform: scale(0.95); }
+
+        .generic-modal { position: absolute; top:0; left:0; right:0; bottom:0; background: rgba(0,0,0,0.4); z-index: 100; display: none; align-items: center; justify-content: center; backdrop-filter: blur(3px); opacity: 0; transition: opacity 0.3s; }
+        .generic-modal.show { display: flex; opacity: 1; }
+        .modal-box { width: 85%; max-height: 80%; background: rgba(255,255,255,0.95); border-radius: 20px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.1); transform: translateY(20px); transition: transform 0.3s; }
+        .generic-modal.show .modal-box { transform: translateY(0); }
+        .modal-header { padding: 20px; text-align: center; font-size: 17px; font-weight: 500; color: #333; border-bottom: 1px solid rgba(0,0,0,0.05); }
+        .modal-body { padding: 0; overflow-y: auto; flex: 1; }
+        .modal-footer { display: flex; border-top: 1px solid rgba(0,0,0,0.05); }
+        .modal-footer-btn { flex: 1; padding: 15px; text-align: center; font-size: 16px; color: #666; cursor: pointer; background: none; border: none; outline: none; }
+        .modal-footer-btn.primary { color: #7e717a; font-weight: 500; border-left: 1px solid rgba(0,0,0,0.05); }
+        .modal-footer-btn:active { background: rgba(0,0,0,0.03); }
+
+        .group-manager-item { display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; border-bottom: 1px solid rgba(0,0,0,0.03); }
+        .group-manager-item.hidden-state { opacity: 0.5; }
+        .group-manager-name { font-size: 15px; color: #444; flex: 1; }
+        .group-manager-actions { display: flex; gap: 15px; color: #888; }
+
+        .emoji-grid-container { flex: 1; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 15px; align-content: start;}
+        .emoji-item { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 28px; background: rgba(255,255,255,0.6); border-radius: 12px; cursor: pointer; position: relative; transition: all 0.2s; }
+        .emoji-item:active { transform: scale(0.9); }
+        .emoji-item.hidden-emoji { filter: grayscale(1) opacity(0.3); }
+        .emoji-eye-icon { position: absolute; bottom: 2px; right: 2px; width: 14px; height: 14px; color: #666; background: rgba(255,255,255,0.9); border-radius: 50%; padding: 2px;}
+
+        /* ================= 命运指引专属样式 ================= */
+        .destiny-tabs { display: flex; padding: 10px 20px; gap: 10px; }
+        .destiny-tab { flex: 1; text-align: center; padding: 10px 0; border-radius: 20px; background: var(--bg-glass); color: #888; font-size: 15px; font-weight: 500; cursor: pointer; transition: all 0.3s; }
+        .destiny-tab.active { background: var(--primary-gradient); color: white; box-shadow: 0 4px 10px rgba(126, 113, 122, 0.3); }
+        
+        .destiny-input-wrapper { padding: 10px 20px; }
+        .destiny-input-wrapper input { width: 100%; background: rgba(255,255,255,0.8); border: 1px solid rgba(0,0,0,0.05); border-radius: 15px; padding: 15px; font-size: 15px; outline: none; color: #333; box-shadow: inset 0 1px 3px rgba(0,0,0,0.02); }
+        
+        .destiny-result-card { flex: 1; margin: 20px; background: rgba(240, 240, 240, 0.85); border-radius: 20px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(5px); box-shadow: inset 0 2px 5px rgba(0,0,0,0.02), 0 5px 15px rgba(0,0,0,0.05); padding: 30px; text-align: center; font-size: 18px; color: #444; line-height: 1.6; flex-direction: column;}
+        
+        .destiny-bottom-bar { padding: 20px; padding-bottom: calc(var(--safe-bottom) + 20px); }
+        .destiny-btn { width: 100%; padding: 15px; border-radius: 25px; border: none; font-size: 16px; font-weight: 500; cursor: pointer; transition: all 0.2s; color: white; display: flex; align-items: center; justify-content: center; }
+        .destiny-btn:active { transform: scale(0.96); }
+        .destiny-btn.primary-gradient { background: var(--primary-gradient); box-shadow: 0 4px 15px rgba(126, 113, 122, 0.2); }
+        .destiny-btn.gray { background: #dcdcdc; color: #555; }
+        
+        .destiny-btn-group { display: flex; gap: 15px; }
+
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        
+        <!-- ================= 视图1：聊天主界面 ================= -->
+        <div id="view-chat" class="view-layer">
+            <header>
+                <div class="title" id="chat-header-title">黎深</div>
+                <div class="icon-btn right-btn" onclick="openView('view-settings')">
+                    <i data-lucide="more-horizontal"></i>
+                </div>
+            </header>
+            <main id="chat-flow"></main>
+            <div style="display: none;" id="typing-indicator-container">
+                <div class="message-row partner" id="typing-bubble-el">
+                    <div class="avatar typing-avatar"></div>
+                    <div class="bubble-container">
+                        <div class="bubble typing-bubble"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+                    </div>
+                </div>
+            </div>
+            <div class="input-area">
+                <button class="action-btn" style="background: var(--primary-gradient);" onclick="openDestinyView()"><i data-lucide="plus" style="color: white;"></i></button>
+                <div class="input-wrapper">
+                    <div id="reply-preview-bar" class="reply-preview">
+                        <span id="reply-text"></span><i data-lucide="x" style="width: 14px; float: right; margin-top: 2px;" onclick="cancelReply()"></i>
+                    </div>
+                    <input type="text" id="message-input" placeholder="" autocomplete="off">
+                </div>
+                <button class="action-btn" onclick="triggerInstantReply()"><i data-lucide="more-horizontal" style="width: 20px;"></i></button>
+                <button id="send-btn" class="action-btn send-btn" onclick="triggerUserSend()"><i data-lucide="send-horizontal" style="width: 20px;"></i></button>
+            </div>
+        </div>
+
+        <!-- ================= 视图2：通用设置 ================= -->
+        <div id="view-settings" class="view-layer overlay-view">
+            <header>
+                <div class="icon-btn left-btn" onclick="closeView('view-settings')"><i data-lucide="chevron-left"></i></div>
+                <div class="title">通用设置</div>
+            </header>
+            <div class="settings-list">
+                <div class="setting-item interactive" onclick="triggerAvatarUpload('user')">
+                    <span class="setting-label">你的头像</span><div class="setting-value"><div id="set-val-user-avatar" class="setting-avatar-preview"></div></div>
+                </div>
+                <div class="setting-item interactive no-border" onclick="openNicknameSetting('user')">
+                    <span class="setting-label">你的昵称</span><div class="setting-value"><span id="set-val-user-name">茉莉</span><i data-lucide="chevron-right" style="width: 16px; color: #bbb;"></i></div>
+                </div>
+                <div class="setting-item interactive group-gap" onclick="triggerAvatarUpload('partner')">
+                    <span class="setting-label">他的头像</span><div class="setting-value"><div id="set-val-partner-avatar" class="setting-avatar-preview"></div></div>
+                </div>
+                <div class="setting-item interactive no-border" onclick="openNicknameSetting('partner')">
+                    <span class="setting-label">他的昵称</span><div class="setting-value"><span id="set-val-partner-name">黎深</span><i data-lucide="chevron-right" style="width: 16px; color: #bbb;"></i></div>
+                </div>
+                <div class="setting-item interactive group-gap" onclick="openView('view-notifications')">
+                    <span class="setting-label">消息通知</span><div class="setting-value"><i data-lucide="chevron-right" style="width: 16px; color: #bbb;"></i></div>
+                </div>
+                <div class="setting-item interactive no-border" onclick="openCardManager()">
+                    <span class="setting-label">字卡管理</span><div class="setting-value"><i data-lucide="chevron-right" style="width: 16px; color: #bbb;"></i></div>
+                </div>
+                <div class="setting-item interactive group-gap" onclick="clearChatHistory()">
+                    <span class="setting-label">清空聊天记录</span>
+                </div>
+                <div class="setting-item interactive no-border" onclick="restoreDefaultSettings()">
+                    <span class="setting-label text-danger">恢复默认设置</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= 视图3：消息通知 ================= -->
+        <div id="view-notifications" class="view-layer overlay-view">
+            <header>
+                <div class="icon-btn left-btn" onclick="closeView('view-notifications')"><i data-lucide="chevron-left"></i></div>
+                <div class="title">消息通知</div>
+            </header>
+            <div class="settings-list">
+                <div class="setting-item">
+                    <span class="setting-label">推送消息</span><label class="switch"><input type="checkbox" id="cfg-push" onchange="updateConfig('pushNotify', this.checked)"><span class="switch-slider"></span></label>
+                </div>
+                <div class="setting-item group-gap">
+                    <span class="setting-label">开启音效</span><label class="switch"><input type="checkbox" id="cfg-sound" onchange="updateConfig('sound', this.checked)"><span class="switch-slider"></span></label>
+                </div>
+                <div class="setting-item group-gap">
+                    <span class="setting-label">引用回复</span><label class="switch"><input type="checkbox" id="cfg-quote" onchange="updateConfig('partnerQuote', this.checked)"><span class="switch-slider"></span></label>
+                </div>
+                <div class="setting-item group-gap">
+                    <span class="setting-label">正在输入</span><label class="switch"><input type="checkbox" id="cfg-typing" onchange="updateConfig('typingAnim', this.checked)"><span class="switch-slider"></span></label>
+                </div>
+                <div class="setting-item group-gap no-border">
+                    <span class="setting-label">已读不回</span><label class="switch"><input type="checkbox" id="cfg-ignore" onchange="updateConfig('ignoreChance', this.checked)"><span class="switch-slider"></span></label>
+                </div>
+                <div class="setting-item group-gap no-border"><span class="setting-label">回复速度</span></div>
+                <div class="setting-item no-border">
+                    <span class="setting-sub-label">最小间隔</span><div class="range-container"><input type="range" id="cfg-min-speed" min="1" max="30" value="3" oninput="updateRange('cfg-min-speed', 'speedMin', this.value, '秒钟')"><div class="range-val-text" id="val-cfg-min-speed">3秒钟</div></div>
+                </div>
+                <div class="setting-item no-border">
+                    <span class="setting-sub-label">最大间隔</span><div class="range-container"><input type="range" id="cfg-max-speed" min="1" max="120" value="7" oninput="updateRange('cfg-max-speed', 'speedMax', this.value, '秒钟')"><div class="range-val-text" id="val-cfg-max-speed">7秒钟</div></div>
+                </div>
+                <div class="setting-item group-gap no-border">
+                    <span class="setting-label">主动回复</span><label class="switch"><input type="checkbox" id="cfg-active" onchange="toggleActiveReplyUi(this.checked)"><span class="switch-slider"></span></label>
+                </div>
+                <div id="active-reply-collapse" class="collapse-container no-border">
+                    <div class="setting-item no-border">
+                        <span class="setting-sub-label">回复间隔</span><div class="range-container"><input type="range" id="cfg-active-int" min="1" max="120" value="5" oninput="updateRange('cfg-active-int', 'activeInterval', this.value, '分钟')"><div class="range-val-text" id="val-cfg-active-int">5分钟</div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= 视图4：字卡设置 ================= -->
+        <div id="view-card-manager" class="view-layer overlay-view">
+            <header>
+                <div class="icon-btn left-btn" onclick="closeView('view-card-manager')"><i data-lucide="chevron-left"></i></div>
+                <div class="title">字卡设置</div>
+            </header>
+            
+            <div class="card-tabs-header">
+                <div class="card-tab-btn active" id="tab-main-cards" onclick="switchCardTab('main-cards')">主要字卡</div>
+                <div class="card-tab-btn" id="tab-emoji" onclick="switchCardTab('emoji')">Emoji</div>
+            </div>
+
+            <!-- Tab: 主要字卡 -->
+            <div class="card-tab-panel active" id="panel-main-cards">
+                <div class="card-toolbar">
+                    <div class="toolbar-group">
+                        <div class="toolbar-icon" id="btn-search" onclick="toggleSearchBar()"><i data-lucide="search" style="width:18px;"></i></div>
+                        <div class="toolbar-icon" onclick="openGroupManagerModal()"><i data-lucide="folder-cog" style="width:18px;"></i></div>
+                        <div class="toolbar-icon" id="btn-duplicate" onclick="toggleDuplicateMode()"><i data-lucide="copy" style="width:18px;"></i></div>
+                    </div>
+                    <div class="toolbar-group">
+                        <div class="toolbar-icon" id="btn-batch" onclick="toggleBatchMode()"><i data-lucide="list-checks" style="width:18px;"></i></div>
+                        <div class="toolbar-icon" onclick="exportCardsJson()"><i data-lucide="download" style="width:18px;"></i></div>
+                        <div class="toolbar-icon" onclick="document.getElementById('card-import-input').click()"><i data-lucide="upload" style="width:18px;"></i></div>
+                    </div>
+                </div>
+                
+                <div class="search-bar-container" id="search-bar-wrap">
+                    <div class="search-input-wrapper">
+                        <i data-lucide="search" style="width:14px; color:#888;"></i>
+                        <input type="text" id="card-search-input" placeholder="输入关键字搜索..." oninput="renderCardGroupsAndList()">
+                    </div>
+                </div>
+
+                <div class="group-filter-bar" id="group-filter-container"></div>
+                <div class="card-list-scroll" id="card-list-container"></div>
+
+                <div class="card-bottom-bar" id="card-bottom-bar">
+                    <div class="card-add-input-box">
+                        <select id="new-card-group-select"></select>
+                        <span style="color:#ddd">|</span>
+                        <input type="text" id="new-card-input" placeholder="">
+                    </div>
+                    <button class="card-add-btn" onclick="addNewCard()">新增</button>
+                    
+                    <div class="batch-actions">
+                        <button class="batch-action-btn" onclick="toggleBatchMode()">取消</button>
+                        <button class="batch-action-btn primary" onclick="batchChangeGroup()">分组</button>
+                        <button class="batch-action-btn primary" onclick="batchToggleVisibility()">显隐</button>
+                        <button class="batch-action-btn danger" onclick="batchDeleteCards()">删除</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab: Emoji -->
+            <div class="card-tab-panel" id="panel-emoji">
+                <div class="emoji-grid-container" id="emoji-grid-container"></div>
+            </div>
+        </div>
+
+        <!-- ================= 视图5：命运指引 ================= -->
+        <div id="view-destiny" class="view-layer overlay-view">
+            <header>
+                <div class="icon-btn left-btn" onclick="closeView('view-destiny')"><i data-lucide="chevron-left"></i></div>
+                <div class="title">命运指引</div>
+            </header>
+            
+            <div class="destiny-tabs">
+                <div class="destiny-tab active" onclick="switchDestinyTab('硬币')">硬币</div>
+                <div class="destiny-tab" onclick="switchDestinyTab('掷筊')">掷筊</div>
+                <div class="destiny-tab" onclick="switchDestinyTab('抽签')">抽签</div>
+            </div>
+            
+            <div class="destiny-input-wrapper">
+                <input type="text" id="destiny-input" placeholder="（选填）你想要指引的方向...">
+            </div>
+            
+            <div class="destiny-result-card" id="destiny-result-card">
+                <div id="destiny-result-text" style="color: #999;">等待命运的指引...</div>
+            </div>
+            
+            <div class="destiny-bottom-bar" id="destiny-bottom-bar">
+                <button class="destiny-btn primary-gradient" id="btn-destiny-start" onclick="startDestiny()">开始指引</button>
+                <div class="destiny-btn-group" id="btn-destiny-actions" style="display: none;">
+                    <button class="destiny-btn gray" onclick="startDestiny()">再来一次</button>
+                    <button class="destiny-btn primary-gradient" onclick="sendDestinyResult()">发送结果</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= 视图6：设置昵称 ================= -->
+        <div id="view-set-nickname" class="view-layer overlay-view">
+            <header>
+                <div class="icon-btn left-btn" onclick="closeView('view-set-nickname')"><i data-lucide="chevron-left"></i></div>
+                <div class="title">设置昵称</div>
+                <div class="icon-btn right-btn"><div id="nickname-save-btn" class="header-done-btn" onclick="saveNickname()">完成</div></div>
+            </header>
+            <div class="nickname-container">
+                <div class="nickname-input-box">
+                    <input type="text" id="nickname-edit-input" placeholder="请输入昵称" autocomplete="off" maxlength="15">
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= 预留视图 ================= -->
+        <div id="view-placeholder" class="view-layer overlay-view">
+            <header>
+                <div class="icon-btn left-btn" onclick="closeView('view-placeholder')"><i data-lucide="chevron-left"></i></div>
+                <div class="title" id="placeholder-title">功能建设中</div>
+            </header>
+            <div class="placeholder-content">
+                <i data-lucide="hammer" style="width: 48px; height: 48px; color: #ccc;"></i><p>该功能正在路上，敬请期待...</p>
+            </div>
+        </div>
+
+        <!-- ================= 分组管理 Modal ================= -->
+        <div id="modal-group-manager" class="generic-modal">
+            <div class="modal-box">
+                <div class="modal-header">分组管理</div>
+                <div class="modal-body" style="padding: 10px 0;" id="modal-group-list"></div>
+                <div class="modal-body" style="padding: 10px 20px; flex: none;">
+                    <button class="batch-action-btn" style="width: 100%; margin: 0; background: rgba(0,0,0,0.05);" onclick="addNewCustomGroup()">+ 新增分组</button>
+                </div>
+                <div class="modal-footer">
+                    <button class="modal-footer-btn" onclick="closeModal('modal-group-manager')">完成</button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 隐藏的资源/输入 -->
+    <input type="file" id="avatar-upload" accept="image/*" style="display: none;" onchange="handleAvatarFile(this)">
+    <input type="file" id="card-import-input" accept=".json" style="display: none;" onchange="importCardsJson(this)">
+
+    <script>
+        lucide.createIcons();
+        const BEEP_AUDIO_BASE64 = "data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU5LjE2LjEwMAAAAAAAAAAAAAAA//OEAAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAAEAAABIwBRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFv//////////////////////////////////////////////////////////////////8AAAAATGF2YzU5LjE4AAAAAAAAAAAAAAAAJATAAAAAAAABIwD1/DwgAAAAAAAAAAAAAAAAAAAA//OEAA8AAAKYAAgAAAAQAAAaCAAAAAAAGgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/+cQAEwAAAP8AAgAAAAQAAAaCAAAAAAAGgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//PEACUAAAP8AAgAAAAQAAAaCAAAAAAAGgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+        // --- 字卡预设 ---
+        const DEFAULT_TEXT_CARDS = [
+            { id: 'tc1', text: "又轨迹交错，不断的重复你我都明白。", group: "未分组", visible: true },
+            { id: 'tc2', text: "现在的天气，确实适合出门。", group: "未分组", visible: true },
+            { id: 'tc3', text: "手术很成功，不用担心。", group: "未分组", visible: true },
+            { id: 'tc4', text: "如果你累了，随时可以休息。", group: "未分组", visible: true },
+            { id: 'tc5', text: "不要总是盯着屏幕看，注意休息眼睛。", group: "未分组", visible: true },
+            { id: 'tc6', text: "我一直都在。", group: "未分组", visible: true },
+            { id: 'tc7', text: "她可怜我，而我喂养她……", group: "未分组", visible: true },
+            { id: 'tc8', text: "尘埃往往令人难以察觉，只有在阳光中，才能看见漂浮的颗粒。我并不在意能否被他人看见，因为只有当你感知到我的时候，我的存在才有意义。", group: "未分组", visible: true }
+        ];
+
+        const EMOJI_STRING = "☺️😊😌😉😚😙😘🥰🥲🥹🤨🧐😎🙂‍↕️🙂‍↔️😏😞😔😟☹️😣😖😫😩🥺😤😠🤯😳🥵🤗🤔🤭🤫🫠😶😐😮🥱😴🤤🤧🤕😈👿🫶🤲👏🙌👍👎👌🤏👋💪🙏🫂🧊❄️⛄️🍐💍💐❤️❤️‍🩹💕💓💗";
+        const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+        const DEFAULT_EMOJIS = Array.from(segmenter.segment(EMOJI_STRING)).map((e, i) => ({ id: 'em' + i, emoji: e.segment, visible: true }));
+
+        // --- 全局状态 ---
+        const DEFAULT_STATE = {
+            user: { name: '茉莉', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=moli' },
+            partner: { name: '黎深', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lishen' },
+            history: [],
+            settings: { pushNotify: false, sound: false, partnerQuote: false, typingAnim: false, ignoreChance: false, speedMin: 3, speedMax: 7, activeReply: false, activeInterval: 5 },
+            textCards: JSON.parse(JSON.stringify(DEFAULT_TEXT_CARDS)),
+            emojis: JSON.parse(JSON.stringify(DEFAULT_EMOJIS)),
+            cardGroups: [], 
+            hiddenGroups: [],
+            lastLeaveTime: null // 用于离线补偿计算
+        };
+
+        let appState = JSON.parse(JSON.stringify(DEFAULT_STATE)); 
+        let currentEditRole = null; 
+        
+        let activeCardFilterGroup = '全部';
+        let isDuplicateMode = false, isBatchMode = false, isSearchMode = false;
+        let batchSelectedSet = new Set();
+
+        const popAudio = new Audio(BEEP_AUDIO_BASE64);
+
+        async function initApp() {
+            try {
+                let saved = await localforage.getItem('lishen_chat_app_state');
+                if (!saved) {
+                    const legacy = localStorage.getItem('lishen_chat_app_state');
+                    if (legacy) {
+                        saved = JSON.parse(legacy);
+                        await localforage.setItem('lishen_chat_app_state', saved);
+                    }
+                }
+                
+                if (saved) {
+                    const parsed = typeof saved === 'string' ? JSON.parse(saved) : saved;
+                    appState = { ...DEFAULT_STATE, ...parsed };
+                    appState.settings = { ...DEFAULT_STATE.settings, ...(parsed.settings || {}) };
+                    appState.textCards = parsed.textCards || DEFAULT_STATE.textCards;
+                    appState.emojis = parsed.emojis || DEFAULT_STATE.emojis;
+                    appState.cardGroups = parsed.cardGroups || DEFAULT_STATE.cardGroups;
+                    appState.hiddenGroups = parsed.hiddenGroups || [];
+                    appState.lastLeaveTime = parsed.lastLeaveTime || null;
+                }
+            } catch (e) {
+                console.error("LocalForage 状态加载失败:", e);
+            }
+            renderAll();
+            syncSettingsToUI();
+            resetActiveReplyTimer();
+            
+            // 初始化完毕后，执行离线补偿检测
+            checkOfflineCompensation();
+        }
+
+        function saveStateLocally() { 
+            localforage.setItem('lishen_chat_app_state', appState).catch(e => console.error("保存失败:", e)); 
+        }
+
+        // ================= 离线补偿逻辑 =================
+        function checkOfflineCompensation() {
+            if (!appState.lastLeaveTime) return;
+            const now = Date.now();
+            const diff = now - appState.lastLeaveTime;
+            
+            // 默认判断阈值：5分钟。如果开启了主动回复，则联动其设定的回复间隔
+            let thresholdMs = 5 * 60 * 1000; 
+            if (appState.settings.activeReply) {
+                thresholdMs = appState.settings.activeInterval * 60 * 1000;
+            }
+
+            if (diff > thresholdMs) {
+                console.log(`[离线补偿] 触发！离线时长: ${Math.round(diff/60000)} 分钟`);
+                // 延迟 1.5 秒发送，让用户切回来时能看清界面和动画
+                setTimeout(() => {
+                    clearTimeout(partnerReplyTimer); 
+                    clearTimeout(typingTimer); 
+                    hideTypingIndicator();
+                    const burstCount = Math.floor(Math.random() * 3) + 1;
+                    schedulePartnerReply(burstCount, null);
+                }, 1500);
+            }
+            
+            // 清理本次记录，避免重复补偿
+            appState.lastLeaveTime = null;
+            saveStateLocally();
+            resetActiveReplyTimer(); // 重新开始计算下一次主动回复
+        }
+
+        // 监听进入/离开后台，记录时间
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                appState.lastLeaveTime = Date.now();
+                saveStateLocally();
+            } else {
+                checkOfflineCompensation();
+            }
+        });
+
+        // 页面关闭时兜底记录时间
+        window.addEventListener('beforeunload', () => {
+            appState.lastLeaveTime = Date.now();
+            saveStateLocally();
+        });
+
+        
+        function openView(viewId) { document.getElementById(viewId).classList.add('show'); }
+        function closeView(viewId) { document.getElementById(viewId).classList.remove('show'); }
+        function openPlaceholder(title) { document.getElementById('placeholder-title').innerText = title; openView('view-placeholder'); }
+
+        const chatFlow = document.getElementById('chat-flow');
+        const chatHeaderTitle = document.getElementById('chat-header-title');
+
+        function renderAll() {
+            document.getElementById('set-val-user-name').innerText = appState.user.name;
+            document.getElementById('set-val-partner-name').innerText = appState.partner.name;
+            document.getElementById('set-val-user-avatar').style.backgroundImage = `url(${appState.user.avatar})`;
+            document.getElementById('set-val-partner-avatar').style.backgroundImage = `url(${appState.partner.avatar})`;
+            chatHeaderTitle.innerText = appState.partner.name;
+
+            chatFlow.innerHTML = '';
+            appState.history.forEach(msg => { chatFlow.appendChild(createMessageNode(msg.role, msg.text, msg.time, msg.quote)); });
+            scrollToBottom();
+        }
+
+        // ================= 获取可用回复池 (70%字卡 / 30%Emoji) =================
+        function getRandomReplyContent() {
+            const activeCards = appState.textCards.filter(c => c.visible && !appState.hiddenGroups.includes(c.group)).map(c => c.text);
+            const activeEmojis = appState.emojis.filter(e => e.visible).map(e => e.emoji);
+            
+            // 精准控制：70% 概率抽字卡，30% 概率抽 Emoji
+            let isText = Math.random() < 0.70; 
+            
+            // 兜底机制：如果某一边没数据了，自动回退到另外一边
+            if (isText && activeCards.length === 0) isText = false;
+            if (!isText && activeEmojis.length === 0) isText = true;
+            
+            const pool = isText ? activeCards : activeEmojis;
+            return pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : "……";
+        }
+
+        // ================= 命运指引逻辑 =================
+        let currentDestinyTab = '硬币';
+        let latestDestinyResult = '';
+
+        function openDestinyView() {
+            switchDestinyTab('硬币');
+            document.getElementById('destiny-input').value = '';
+            document.getElementById('destiny-result-text').innerHTML = '<span style="color: #999;">等待命运的指引...</span>';
+            document.getElementById('btn-destiny-start').style.display = 'flex';
+            document.getElementById('btn-destiny-actions').style.display = 'none';
+            openView('view-destiny');
+        }
+
+        function switchDestinyTab(tab) {
+            currentDestinyTab = tab;
+            document.querySelectorAll('.destiny-tab').forEach(el => {
+                el.classList.remove('active');
+                if (el.innerText === tab) el.classList.add('active');
+            });
+            document.getElementById('destiny-result-text').innerHTML = '<span style="color: #999;">等待命运的指引...</span>';
+            document.getElementById('btn-destiny-start').style.display = 'flex';
+            document.getElementById('btn-destiny-actions').style.display = 'none';
+        }
+
+        function startDestiny() {
+            const resultCard = document.getElementById('destiny-result-text');
+            resultCard.innerHTML = `
+                <div class="typing-bubble" style="background: transparent; box-shadow: none;">
+                    <span class="dot" style="background-color: #888;"></span>
+                    <span class="dot" style="background-color: #888;"></span>
+                    <span class="dot" style="background-color: #888;"></span>
+                </div>
+            `;
+            
+            document.getElementById('btn-destiny-start').style.display = 'none';
+            document.getElementById('btn-destiny-actions').style.display = 'none';
+
+            const waitTime = Math.floor(Math.random() * 1000) + 2000; 
+
+            setTimeout(() => {
+                let result = '';
+                if (currentDestinyTab === '硬币') {
+                    result = Math.random() < 0.5 ? '【正面】是' : '【反面】否';
+                } else if (currentDestinyTab === '掷筊') {
+                    const r = Math.random();
+                    if (r < 0.01) result = '【立筊】(神迹)'; 
+                    else if (r < 0.34) result = '【圣筊】(同意)';
+                    else if (r < 0.67) result = '【笑筊】(不解)';
+                    else result = '【阴筊】(否定)';
+                } else if (currentDestinyTab === '抽签') {
+                    const draws = ['大吉', '中吉', '吉', '小吉', '小凶', '凶', '大凶'];
+                    result = draws[Math.floor(Math.random() * draws.length)];
+                }
+                
+                latestDestinyResult = result;
+                resultCard.innerHTML = `<span style="font-size: 24px; font-weight: bold; color: #333;">${result}</span>`;
+                document.getElementById('btn-destiny-actions').style.display = 'flex';
+            }, waitTime);
+        }
+
+        function sendDestinyResult() {
+            const dirInput = document.getElementById('destiny-input').value.trim();
+            const finalMsg = dirInput 
+                ? `${dirInput}\n我使用了【${currentDestinyTab}】：${latestDestinyResult}`
+                : `我使用了【${currentDestinyTab}】：${latestDestinyResult}`;
+
+            closeView('view-destiny');
+
+            const msgObj = { role: 'user', text: finalMsg, time: getCurrentTime(), quote: null };
+            appState.history.push(msgObj); 
+            saveStateLocally(); 
+            chatFlow.appendChild(createMessageNode('user', finalMsg, msgObj.time, null));
+            scrollToBottom(); 
+            
+            playMessageSound();
+
+            resetActiveReplyTimer(); 
+            clearTimeout(partnerReplyTimer); 
+            clearTimeout(typingTimer); 
+            hideTypingIndicator();
+            schedulePartnerReply(Math.floor(Math.random() * 3) + 1, finalMsg);
+        }
+
+
+        // ================= 字卡管理 =================
+        function openCardManager() {
+            isBatchMode = false; isDuplicateMode = false; isSearchMode = false; batchSelectedSet.clear();
+            document.getElementById('btn-batch').classList.remove('active');
+            document.getElementById('btn-duplicate').classList.remove('active');
+            document.getElementById('search-bar-wrap').classList.remove('show');
+            document.getElementById('card-search-input').value = '';
+            document.getElementById('card-bottom-bar').classList.remove('batch-mode-on');
+            document.getElementById('card-list-container').classList.remove('batch-mode');
+
+            renderCardGroupsAndList();
+            renderEmojiGrid();
+            openView('view-card-manager');
+        }
+
+        function switchCardTab(tabId) {
+            document.querySelectorAll('.card-tab-btn').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('.card-tab-panel').forEach(p => p.classList.remove('active'));
+            document.getElementById('tab-' + tabId).classList.add('active');
+            document.getElementById('panel-' + tabId).classList.add('active');
+        }
+
+        function toggleSearchBar() {
+            isSearchMode = !isSearchMode;
+            const wrap = document.getElementById('search-bar-wrap');
+            if(isSearchMode) { wrap.classList.add('show'); document.getElementById('card-search-input').focus(); } 
+            else { wrap.classList.remove('show'); document.getElementById('card-search-input').value = ''; }
+            renderCardGroupsAndList();
+        }
+
+        function toggleDuplicateMode() {
+            isDuplicateMode = !isDuplicateMode;
+            const btn = document.getElementById('btn-duplicate');
+            isDuplicateMode ? btn.classList.add('active') : btn.classList.remove('active');
+            renderCardGroupsAndList();
+        }
+
+        function toggleBatchMode() {
+            isBatchMode = !isBatchMode;
+            const listWrap = document.getElementById('card-list-container');
+            const bottomBar = document.getElementById('card-bottom-bar');
+            const btn = document.getElementById('btn-batch');
+            batchSelectedSet.clear();
+
+            if (isBatchMode) {
+                btn.classList.add('active'); listWrap.classList.add('batch-mode'); bottomBar.classList.add('batch-mode-on');
+            } else {
+                btn.classList.remove('active'); listWrap.classList.remove('batch-mode'); bottomBar.classList.remove('batch-mode-on');
+            }
+            renderCardGroupsAndList();
+        }
+
+        function renderCardGroupsAndList() {
+            const filterContainer = document.getElementById('group-filter-container');
+            const selectContainer = document.getElementById('new-card-group-select');
+            
+            filterContainer.innerHTML = ''; selectContainer.innerHTML = '';
+
+            const counts = { '全部': appState.textCards.length, '未分组': 0 };
+            appState.cardGroups.forEach(g => counts[g] = 0);
+            appState.textCards.forEach(c => { if(counts[c.group] !== undefined) counts[c.group]++; else counts['未分组']++; });
+
+            filterContainer.innerHTML += `<div class="group-pill ${activeCardFilterGroup === '全部' ? 'active' : ''}" onclick="setCardFilter('全部')">全部 ${counts['全部']}</div>`;
+            filterContainer.innerHTML += `<div class="group-pill ${activeCardFilterGroup === '未分组' ? 'active' : ''}" onclick="setCardFilter('未分组')">未分组 ${counts['未分组']}</div>`;
+            
+            appState.cardGroups.forEach(group => {
+                if(!appState.hiddenGroups.includes(group)) {
+                    filterContainer.innerHTML += `<div class="group-pill ${activeCardFilterGroup === group ? 'active' : ''}" onclick="setCardFilter('${group}')">${group} ${counts[group]}</div>`;
+                }
+            });
+
+            selectContainer.innerHTML += `<option value="未分组">未分组</option>`;
+            appState.cardGroups.forEach(g => selectContainer.innerHTML += `<option value="${g}">${g}</option>`);
+
+            let listCards = activeCardFilterGroup === '全部' ? appState.textCards : appState.textCards.filter(c => c.group === activeCardFilterGroup);
+
+            const keyword = document.getElementById('card-search-input').value.trim().toLowerCase();
+            if (keyword) listCards = listCards.filter(c => c.text.toLowerCase().includes(keyword));
+
+            if (isDuplicateMode) {
+                const textCounts = {};
+                appState.textCards.forEach(c => { textCounts[c.text] = (textCounts[c.text] || 0) + 1; });
+                listCards = listCards.filter(c => textCounts[c.text] > 1);
+            }
+
+            const listContainer = document.getElementById('card-list-container');
+            listContainer.innerHTML = '';
+
+            listCards.forEach(card => {
+                const eyeIcon = card.visible ? 'eye' : 'eye-off';
+                const hiddenClass = card.visible ? '' : 'hidden-card';
+                const isSelected = batchSelectedSet.has(card.id);
+                const selectedClass = isSelected ? 'batch-selected' : '';
+                const clickAction = isBatchMode ? `onclick="toggleBatchSelect('${card.id}')"` : '';
+
+                listContainer.innerHTML += `
+                    <div class="text-card-item ${hiddenClass} ${selectedClass}" ${clickAction}>
+                        <div class="batch-checkbox"><i data-lucide="check" style="width:14px; ${isSelected ? 'display:block' : 'display:none'}"></i></div>
+                        <div class="text-card-content">${card.text}</div>
+                        <div class="text-card-actions">
+                            <div class="card-group-tag"><i data-lucide="folder" style="width:12px;"></i> ${card.group}</div>
+                            <div class="card-action-icons">
+                                <div class="card-icon-btn" onclick="editCard('${card.id}')"><i data-lucide="edit-2" style="width:16px;"></i></div>
+                                <div class="card-icon-btn" onclick="changeCardGroup('${card.id}')"><i data-lucide="folder-input" style="width:16px;"></i></div>
+                                <div class="card-icon-btn" onclick="toggleCardVis('${card.id}')"><i data-lucide="${eyeIcon}" style="width:16px;"></i></div>
+                                <div class="card-icon-btn" onclick="deleteCard('${card.id}')"><i data-lucide="trash-2" style="width:16px; color: #c94354;"></i></div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+            lucide.createIcons();
+        }
+
+        function setCardFilter(groupName) { activeCardFilterGroup = groupName; renderCardGroupsAndList(); }
+        function toggleCardVis(id) { const card = appState.textCards.find(c => c.id === id); if (card) { card.visible = !card.visible; saveStateLocally(); renderCardGroupsAndList(); } }
+        function deleteCard(id) { if(confirm('确定要删除这条字卡吗？')) { appState.textCards = appState.textCards.filter(c => c.id !== id); saveStateLocally(); renderCardGroupsAndList(); } }
+        function editCard(id) { const card = appState.textCards.find(c => c.id === id); const newText = prompt("编辑字卡内容：", card.text); if (newText !== null && newText.trim() !== '') { card.text = newText.trim(); saveStateLocally(); renderCardGroupsAndList(); } }
+        
+        function changeCardGroup(id) {
+            const card = appState.textCards.find(c => c.id === id);
+            const groupStr = ['未分组', ...appState.cardGroups].join(' / ');
+            const newGroup = prompt(`输入目标分组 (${groupStr})：\n(输入新名字将自动创建新分组)`, card.group);
+            if (newGroup !== null && newGroup.trim() !== '') {
+                const g = newGroup.trim();
+                if (g !== '未分组' && !appState.cardGroups.includes(g)) appState.cardGroups.push(g);
+                card.group = g; saveStateLocally(); renderCardGroupsAndList();
+            }
+        }
+
+        function addNewCard() {
+            const inputEl = document.getElementById('new-card-input');
+            const selectEl = document.getElementById('new-card-group-select');
+            const text = inputEl.value.trim();
+            if (!text) return;
+            appState.textCards.unshift({ id: 'tc' + Date.now(), text: text, group: selectEl.value || '未分组', visible: true });
+            inputEl.value = ''; saveStateLocally(); renderCardGroupsAndList();
+        }
+
+        function toggleBatchSelect(id) { if(!isBatchMode) return; if(batchSelectedSet.has(id)) batchSelectedSet.delete(id); else batchSelectedSet.add(id); renderCardGroupsAndList(); }
+        function batchToggleVisibility() { if(batchSelectedSet.size === 0) return alert("请先选择字卡"); appState.textCards.forEach(c => { if(batchSelectedSet.has(c.id)) c.visible = !c.visible; }); saveStateLocally(); batchSelectedSet.clear(); toggleBatchMode(); }
+        function batchDeleteCards() { if(batchSelectedSet.size === 0) return alert("请先选择字卡"); if(confirm(`确定删除这 ${batchSelectedSet.size} 张字卡吗？`)) { appState.textCards = appState.textCards.filter(c => !batchSelectedSet.has(c.id)); saveStateLocally(); batchSelectedSet.clear(); toggleBatchMode(); } }
+        function batchChangeGroup() {
+            if(batchSelectedSet.size === 0) return alert("请先选择字卡");
+            const groupStr = ['未分组', ...appState.cardGroups].join(' / ');
+            const newGroup = prompt(`输入批量移动的目标分组 (${groupStr})：`);
+            if (newGroup !== null && newGroup.trim() !== '') {
+                const g = newGroup.trim();
+                if (g !== '未分组' && !appState.cardGroups.includes(g)) appState.cardGroups.push(g);
+                appState.textCards.forEach(c => { if(batchSelectedSet.has(c.id)) c.group = g; });
+                saveStateLocally(); batchSelectedSet.clear(); toggleBatchMode();
+            }
+        }
+
+        function exportCardsJson() { const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(appState.textCards, null, 2)); const dlAnchorElem = document.createElement('a'); dlAnchorElem.setAttribute("href", dataStr); dlAnchorElem.setAttribute("download", "lishen_cards.json"); dlAnchorElem.click(); }
+        function importCardsJson(input) {
+            const file = input.files[0]; if(!file) return; const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const imported = JSON.parse(e.target.result);
+                    if(Array.isArray(imported)) {
+                        let count = 0;
+                        imported.forEach(card => {
+                            if(card.text && card.id && !appState.textCards.find(c => c.id === card.id)) {
+                                if(card.group && card.group !== '未分组' && !appState.cardGroups.includes(card.group)) appState.cardGroups.push(card.group);
+                                appState.textCards.push(card); count++;
+                            }
+                        });
+                        saveStateLocally(); renderCardGroupsAndList(); alert(`成功导入 ${count} 张新字卡！`);
+                    }
+                } catch(err) { alert("JSON 格式无法解析！"); }
+                input.value = ''; 
+            }; reader.readAsText(file);
+        }
+
+        function openGroupManagerModal() {
+            const container = document.getElementById('modal-group-list'); container.innerHTML = '';
+            if(appState.cardGroups.length === 0) { container.innerHTML = '<div style="text-align:center; color:#999; padding:20px;">暂无自定义分组</div>'; } else {
+                appState.cardGroups.forEach(group => {
+                    const isHidden = appState.hiddenGroups.includes(group);
+                    const eyeIcon = isHidden ? 'eye-off' : 'eye'; const hiddenClass = isHidden ? 'hidden-state' : '';
+                    container.innerHTML += `
+                        <div class="group-manager-item ${hiddenClass}">
+                            <div class="group-manager-name">${group}</div>
+                            <div class="group-manager-actions">
+                                <i data-lucide="edit-2" style="width:16px; cursor:pointer;" onclick="renameGroup('${group}')"></i>
+                                <i data-lucide="${eyeIcon}" style="width:16px; cursor:pointer;" onclick="toggleGroupVisibilityInManager('${group}')"></i>
+                                <i data-lucide="trash-2" style="width:16px; cursor:pointer; color:#c94354;" onclick="deleteGroup('${group}')"></i>
+                            </div>
+                        </div>`;
+                });
+            }
+            lucide.createIcons(); document.getElementById('modal-group-manager').classList.add('show');
+        }
+
+        function closeModal(modalId) { document.getElementById(modalId).classList.remove('show'); renderCardGroupsAndList(); }
+        function addNewCustomGroup() { const name = prompt("输入新分组名称："); if(name && name.trim() && name.trim() !== '未分组' && !appState.cardGroups.includes(name.trim())) { appState.cardGroups.push(name.trim()); saveStateLocally(); openGroupManagerModal(); } }
+        function renameGroup(oldName) {
+            const newName = prompt("重命名该分组：", oldName);
+            if(newName && newName.trim() && newName.trim() !== oldName && !appState.cardGroups.includes(newName.trim())) {
+                const finalName = newName.trim(); appState.cardGroups[appState.cardGroups.indexOf(oldName)] = finalName;
+                if(appState.hiddenGroups.includes(oldName)) { appState.hiddenGroups[appState.hiddenGroups.indexOf(oldName)] = finalName; }
+                appState.textCards.forEach(c => { if(c.group === oldName) c.group = finalName; }); saveStateLocally(); openGroupManagerModal();
+            }
+        }
+        function toggleGroupVisibilityInManager(group) {
+            if(appState.hiddenGroups.includes(group)) { appState.hiddenGroups = appState.hiddenGroups.filter(g => g !== group); } else { appState.hiddenGroups.push(group); if(activeCardFilterGroup === group) activeCardFilterGroup = '全部'; }
+            saveStateLocally(); openGroupManagerModal();
+        }
+        function deleteGroup(group) {
+            if(confirm(`删除分组【${group}】？该分组下的所有字卡将被移入「未分组」。`)) {
+                appState.cardGroups = appState.cardGroups.filter(g => g !== group); appState.hiddenGroups = appState.hiddenGroups.filter(g => g !== group);
+                appState.textCards.forEach(c => { if(c.group === group) c.group = '未分组'; }); if(activeCardFilterGroup === group) activeCardFilterGroup = '全部';
+                saveStateLocally(); openGroupManagerModal();
+            }
+        }
+
+        function renderEmojiGrid() { const container = document.getElementById('emoji-grid-container'); container.innerHTML = ''; appState.emojis.forEach(item => { const eyeIcon = item.visible ? 'eye' : 'eye-off'; const hiddenClass = item.visible ? '' : 'hidden-emoji'; container.innerHTML += `<div class="emoji-item ${hiddenClass}" onclick="toggleEmojiVis('${item.id}')">${item.emoji}<i data-lucide="${eyeIcon}" class="emoji-eye-icon"></i></div>`; }); lucide.createIcons(); }
+        function toggleEmojiVis(id) { const em = appState.emojis.find(e => e.id === id); if (em) { em.visible = !em.visible; saveStateLocally(); renderEmojiGrid(); } }
+
+        // ================= 消息通知与底层设置联动 =================
+        function syncSettingsToUI() {
+            const s = appState.settings;
+            document.getElementById('cfg-push').checked = s.pushNotify; document.getElementById('cfg-sound').checked = s.sound;
+            document.getElementById('cfg-quote').checked = s.partnerQuote; document.getElementById('cfg-typing').checked = s.typingAnim;
+            document.getElementById('cfg-ignore').checked = s.ignoreChance;
+            document.getElementById('cfg-min-speed').value = s.speedMin; document.getElementById('val-cfg-min-speed').innerText = s.speedMin + '秒钟';
+            document.getElementById('cfg-max-speed').value = s.speedMax; document.getElementById('val-cfg-max-speed').innerText = s.speedMax + '秒钟';
+            document.getElementById('cfg-active').checked = s.activeReply; document.getElementById('cfg-active-int').value = s.activeInterval; document.getElementById('val-cfg-active-int').innerText = s.activeInterval + '分钟';
+            toggleActiveReplyUi(s.activeReply, false); 
+            updateRangeVisuals('cfg-min-speed'); updateRangeVisuals('cfg-max-speed'); updateRangeVisuals('cfg-active-int');
+        }
+
+        function updateConfig(key, value) { appState.settings[key] = value; saveStateLocally(); if (key === 'pushNotify' && value && Notification.permission !== "granted") Notification.requestPermission(); if (key === 'activeReply') resetActiveReplyTimer(); }
+        function updateRangeVisuals(domId) { const el = document.getElementById(domId); const percent = ((parseFloat(el.value) - parseFloat(el.min || 0)) / (parseFloat(el.max || 100) - parseFloat(el.min || 0))) * 100; el.style.backgroundSize = `${percent}% 100%`; }
+        function updateRange(domId, key, value, unit) { value = parseInt(value); if (key === 'speedMin' && value > appState.settings.speedMax) { value = appState.settings.speedMax; document.getElementById(domId).value = value; } if (key === 'speedMax' && value < appState.settings.speedMin) { value = appState.settings.speedMin; document.getElementById(domId).value = value; } document.getElementById(`val-${domId}`).innerText = value + unit; appState.settings[key] = value; updateRangeVisuals(domId); saveStateLocally(); if (key === 'activeInterval') resetActiveReplyTimer(); }
+        function toggleActiveReplyUi(isChecked, updateState = true) { const collapse = document.getElementById('active-reply-collapse'); isChecked ? collapse.classList.add('expanded') : collapse.classList.remove('expanded'); if (updateState) updateConfig('activeReply', isChecked); }
+        function playMessageSound() { if (appState.settings.sound) { popAudio.currentTime = 0; popAudio.play().catch(e => console.log("音效阻挡:", e)); } }
+        function triggerPushNotification(text) { if (appState.settings.pushNotify && Notification.permission === "granted" && document.hidden) { new Notification(appState.partner.name, { body: text, icon: 'assets/images/bg.png' }); } }
+
+        // ================= 聊天核心调度系统 =================
+        const input = document.getElementById('message-input'), sendBtn = document.getElementById('send-btn'), replyBar = document.getElementById('reply-preview-bar'), replyTextSpan = document.getElementById('reply-text');
+        let currentQuote = null, partnerReplyTimer = null, typingTimer = null, activeReplyTimer = null;
+
+        input.addEventListener('input', () => { input.value.trim().length > 0 ? sendBtn.classList.add('active') : sendBtn.classList.remove('active'); });
+        function selectForReply(text, roleType) { const roleName = appState[roleType].name; currentQuote = { name: roleName, text: text }; replyTextSpan.innerText = `${roleName}: ${text}`; replyBar.style.display = 'block'; input.focus(); }
+        function cancelReply() { currentQuote = null; replyBar.style.display = 'none'; }
+        function getCurrentTime() { const now = new Date(); return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`; }
+
+        function triggerUserSend() {
+            const text = input.value.trim(); if (!text) return;
+            const msgObj = { role: 'user', text: text, time: getCurrentTime(), quote: currentQuote };
+            appState.history.push(msgObj); saveStateLocally(); chatFlow.appendChild(createMessageNode('user', text, msgObj.time, currentQuote)); scrollToBottom(); playMessageSound();
+            input.value = ''; sendBtn.classList.remove('active'); const userQuoteText = text; cancelReply();
+            resetActiveReplyTimer(); clearTimeout(partnerReplyTimer); clearTimeout(typingTimer); hideTypingIndicator();
+            schedulePartnerReply(Math.floor(Math.random() * 3) + 1, userQuoteText);
+        }
+
+        function schedulePartnerReply(count, potentialQuoteText) {
+            if (count <= 0) { resetActiveReplyTimer(); return; }
+            if (appState.settings.ignoreChance && Math.random() < 0.35) { console.log("触发【已读不回】"); resetActiveReplyTimer(); return; }
+            const minS = appState.settings.speedMin, maxS = appState.settings.speedMax;
+            let waitTimeMs = (Math.floor(Math.random() * (maxS - minS + 1)) + minS) * 1000, typingDurationMs = 0;
+            if (appState.settings.typingAnim) { typingDurationMs = (Math.floor(Math.random() * 2) + 2) * 1000; waitTimeMs < typingDurationMs ? waitTimeMs = 500 : waitTimeMs -= typingDurationMs; }
+            partnerReplyTimer = setTimeout(() => {
+                if (typingDurationMs > 0) showTypingIndicator();
+                typingTimer = setTimeout(() => {
+                    hideTypingIndicator();
+                    const replyText = getRandomReplyContent(); 
+                    let finalQuote = null;
+                    if (potentialQuoteText && appState.settings.partnerQuote && Math.random() > 0.5) finalQuote = { name: appState.user.name, text: potentialQuoteText };
+                    const msgObj = { role: 'partner', text: replyText, time: getCurrentTime(), quote: finalQuote };
+                    appState.history.push(msgObj); saveStateLocally(); chatFlow.appendChild(createMessageNode('partner', replyText, msgObj.time, finalQuote)); scrollToBottom(); playMessageSound(); triggerPushNotification(replyText);
+                    schedulePartnerReply(count - 1, null);
+                }, typingDurationMs);
+            }, waitTimeMs);
+        }
+
+        function triggerInstantReply() { clearTimeout(partnerReplyTimer); clearTimeout(typingTimer); hideTypingIndicator(); resetActiveReplyTimer(); schedulePartnerReply(Math.floor(Math.random() * 3) + 1, null); }
+        function resetActiveReplyTimer() { clearTimeout(activeReplyTimer); if (appState.settings.activeReply) { const intervalMs = appState.settings.activeInterval * 60 * 1000; activeReplyTimer = setTimeout(() => { clearTimeout(partnerReplyTimer); clearTimeout(typingTimer); hideTypingIndicator(); schedulePartnerReply(Math.floor(Math.random() * 3) + 1, null); }, intervalMs); } }
+        function showTypingIndicator() { const bubbleEl = document.getElementById('typing-bubble-el'); bubbleEl.querySelector('.typing-avatar').style.backgroundImage = `url('${appState.partner.avatar}')`; chatFlow.appendChild(bubbleEl); scrollToBottom(); }
+        function hideTypingIndicator() { const bubbleEl = document.getElementById('typing-bubble-el'); if (bubbleEl.parentNode === chatFlow) document.getElementById('typing-indicator-container').appendChild(bubbleEl); }
+        function createMessageNode(role, text, time, quote) { const row = document.createElement('div'); row.className = `message-row ${role}`; let quoteHtml = quote ? `<div class="quote-box">${quote.name}: ${quote.text}</div>` : ''; row.innerHTML = `<div class="avatar" style="background-image: url('${appState[role].avatar}')" onclick="openView('view-settings')"></div><div class="bubble-container"><div class="bubble" onclick="selectForReply('${text.replace(/'/g, "\\'")}', '${role}')">${quoteHtml}<div>${text}</div></div><span class="time-label">${time}</span></div>`; return row; }
+        function scrollToBottom() { requestAnimationFrame(() => { chatFlow.scrollTop = chatFlow.scrollHeight; }); }
+        input.addEventListener('keypress', (e) => { if (e.key === 'Enter') triggerUserSend(); });
+
+        // --- 设置与其他功能 ---
+        const nicknameInput = document.getElementById('nickname-edit-input'), nicknameSaveBtn = document.getElementById('nickname-save-btn');
+        function openNicknameSetting(role) { currentEditRole = role; nicknameInput.value = appState[role].name; checkNicknameInput(); openView('view-set-nickname'); setTimeout(() => nicknameInput.focus(), 350); }
+        nicknameInput.addEventListener('input', checkNicknameInput); function checkNicknameInput() { nicknameInput.value.trim().length > 0 && nicknameInput.value.trim() !== appState[currentEditRole].name ? nicknameSaveBtn.classList.add('active') : nicknameSaveBtn.classList.remove('active'); }
+        function saveNickname() { if (!nicknameSaveBtn.classList.contains('active')) return; appState[currentEditRole].name = nicknameInput.value.trim(); saveStateLocally(); renderAll(); closeView('view-set-nickname'); }
+        
+        const uploadInput = document.getElementById('avatar-upload'); function triggerAvatarUpload(role) { currentEditRole = role; uploadInput.click(); }
+        function handleAvatarFile(input) { const file = input.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = (e) => { const img = new Image(); img.onload = () => { const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d'); let w = img.width, h = img.height; if (w > 300 || h > 300) { if (w > h) { h *= 300 / w; w = 300; } else { w *= 300 / h; h = 300; } } canvas.width = w; canvas.height = h; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h); const b64 = canvas.toDataURL('image/jpeg', 0.6); if (Math.round((b64.length * 0.75) / 1024) > 500) { alert(`图片过大`); uploadInput.value = ''; return; } appState[currentEditRole].avatar = b64; saveStateLocally(); renderAll(); uploadInput.value = ''; }; img.src = e.target.result; }; reader.readAsDataURL(file); }
+        
+        function clearChatHistory() { 
+            if(confirm('确定要清空与该角色的聊天记录吗？')) { 
+                // 1. 清空历史记录
+                appState.history = []; 
+                // 2. 立即把“空记录”保存到本地存储，覆盖旧记忆
+                saveStateLocally(); 
+                
+                // 3. 彻底清空待发送队列，防止清理瞬间正好有排队消息发出
+                clearTimeout(partnerReplyTimer); 
+                clearTimeout(typingTimer); 
+                hideTypingIndicator(); // 强行收回“...”气泡
+                
+                // 4. 重启主动回复计时，把它当成一次全新的开始
+                resetActiveReplyTimer();
+
+                renderAll(); 
+            } 
+        }
+        
+        async function restoreDefaultSettings() { 
+            if(confirm('清除所有数据并恢复默认吗？')) { 
+                appState = JSON.parse(JSON.stringify(DEFAULT_STATE)); 
+                await localforage.removeItem('lishen_chat_app_state');
+                localStorage.removeItem('lishen_chat_app_state'); 
+                saveStateLocally(); 
+
+                // 同样强制斩断所有排队中的发送逻辑
+                clearTimeout(partnerReplyTimer); 
+                clearTimeout(typingTimer); 
+                hideTypingIndicator();
+
+                renderAll(); 
+                syncSettingsToUI(); 
+                closeView('view-settings'); 
+            } 
+        }
+
+        // --- 注册 Service Worker ---
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .then(registration => console.log('ServiceWorker 注册成功, scope:', registration.scope))
+                    .catch(error => console.log('ServiceWorker 注册失败:', error));
+            });
+        }
+        
+        // 启动应用
+        initApp();
+    </script>
+
+    <!-- 嵌入 Manifest 文件 -->
+    
+
+    <!-- 嵌入 Service Worker 文件 -->
+    
+
+
+</body></html>
